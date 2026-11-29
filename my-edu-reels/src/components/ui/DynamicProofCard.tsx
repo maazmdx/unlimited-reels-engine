@@ -24,6 +24,8 @@ export interface DynamicCardData {
   topicLogoPath?: string;
   logoPath?: string;
   proofImagePath?: string;
+  toolName?: string;
+  tool_name?: string;
   durationSeconds?: number;
   startFrame?: number;
   durationFrames?: number;
@@ -37,14 +39,24 @@ export interface DynamicProofCardProps {
   topicLogoPath?: string;
   logoPath?: string;
   proofImagePath?: string;
+  toolName?: string;
 }
 
-function cleanTitleTruncation(text: string, maxChars: number = 34): string {
+const DANGLING_END_WORDS = new Set([
+  "with", "for", "and", "or", "the", "to", "in", "on", "of", "at", "by", "from", "a", "an", "vs",
+]);
+
+export function cleanTitleTruncation(text: string, maxChars: number = 28): string {
   if (!text) return "";
   const trimmed = text.trim();
   if (trimmed.length <= maxChars) return trimmed;
   const lastSpace = trimmed.lastIndexOf(" ", maxChars);
-  return lastSpace > 10 ? trimmed.slice(0, lastSpace) : trimmed.slice(0, maxChars);
+  let cut = lastSpace > 10 ? trimmed.slice(0, lastSpace) : trimmed.slice(0, maxChars);
+  const words = cut.trim().split(/\s+/);
+  while (words.length > 2 && DANGLING_END_WORDS.has(words[words.length - 1].toLowerCase())) {
+    words.pop();
+  }
+  return words.join(" ");
 }
 
 /**
@@ -169,11 +181,14 @@ export const DynamicProofCard: React.FC<DynamicProofCardProps> = ({
   }
 
   const title = cardData.title
-    ? cleanTitleTruncation(cardData.title, 34)
+    ? cleanTitleTruncation(cardData.title, 28)
     : (isComedy ? "FACT CHECK BREAKDOWN" : "VERIFIED REAL PROOF");
   const subtitle = cardData.subtitle
     ? cleanTitleTruncation(cardData.subtitle, 48)
     : (isComedy ? "Verified Reality Check & Tech Audit" : "Live Execution & Feature Inspection");
+  const rightPillText = isComedy
+    ? cleanTitleTruncation(cardData.badge || "FACT CHECK", 28)
+    : "100% FREE";
   const highlightText =
     cardData.highlight ||
     (isComedy
@@ -304,7 +319,7 @@ export const DynamicProofCard: React.FC<DynamicProofCardProps> = ({
             }}
           >
             <span>✓</span>
-            <span>{isComedy ? (cardData.badge || "FACT CHECK") : "100% FREE"}</span>
+            <span>{rightPillText}</span>
           </div>
         </div>
 

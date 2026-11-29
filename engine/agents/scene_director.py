@@ -231,6 +231,8 @@ class SceneDirectorAgent:
         except Exception as e:
             print(f"⚠️ SceneDirector: media fetcher notice: {e}")
 
+        resolved_tool_name = "" if is_dad_skit else str(script_data.get("tool_name") or script_data.get("toolName") or "").strip()
+
         compiled_card_data = None
         if not is_dad_skit:
             compiled_card_data = {
@@ -246,6 +248,7 @@ class SceneDirectorAgent:
                 "topicLogoPath": topic_logo,
                 "logoPath": topic_logo,
                 "proofImagePath": proof_image,
+                "toolName": resolved_tool_name,
             }
 
         props_data = {
@@ -259,6 +262,7 @@ class SceneDirectorAgent:
             "topicLogoPath": topic_logo,
             "logoPath": topic_logo,
             "proofImagePath": proof_image,
+            "toolName": resolved_tool_name,
             "ctaKeyword": script_data.get("cta_keyword") or script_data.get("ctaKeyword", "LINK"),
             "ctaText": script_data.get("cta_text") or script_data.get("ctaText") or f"💬 Comment {script_data.get('cta_keyword', 'LINK')} for the link",
             "environment": script_data.get("environment", "diner"),

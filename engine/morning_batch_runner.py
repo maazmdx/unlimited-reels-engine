@@ -585,48 +585,87 @@ def run_morning_batch(
                 }
 
             # 2. HookMaster Stage (0-3s Hook Battle + Tight Screenplay)
+            def _prepare_screenplay_and_seo(sd: Dict[str, Any]):
+                sd["scenePreset"] = selected_scene
+                sd["environment"] = selected_scene
+                sd["weather"] = weather_mood
+                sd["weatherMode"] = weather_mood
+                sd["episode_number"] = ep_num
+                sd["episode_str"] = ep_str
+                if not sd.get("endCard"):
+                    sd["endCard"] = {}
+                sd["endCard"]["subtext"] = f"Follow for {next_ep_str}"
+
+                s_title = "".join(c if c.isalnum() else "_" for c in sd["title"].lower()).strip("_")[:30]
+                f_prefix = f"reel_{idx:02d}_{s_title}"
+
+                # 3. SEOMaster Stage (SEO headline, pinned comment bait, clean caption & 1-page guide)
+                print("🔍 [SEOMaster] Generating SEO headline, pinned comment bait, and 3-reply Auto-DM config...")
+                s_assets = seo_master.generate_seo_assets(
+                    script_data=sd,
+                    batch_dir=batch_dir,
+                    file_prefix=f_prefix,
+                )
+
+                # Strip cardData for dad_clash so LLM-returned extra keys can never trip the gate
+                c_val = sd.get("cast")
+                is_dad_sd = (
+                    str(sd.get("leftCharacterId") or "").lower() == "dad"
+                    or "dad" in str(sd.get("title", "")).lower()
+                    or "dad" in str(sd.get("format_type") or "").lower()
+                    or (isinstance(c_val, dict) and str(c_val.get("left") or "").lower() == "dad")
+                )
+                if is_dad_sd:
+                    sd["cardData"] = None
+                    sd["proof_steps"] = []
+                    sd["proofImagePath"] = None
+                    sd["logoPath"] = None
+                return sd, s_title, f_prefix, s_assets
+
             print("⚡ [HookMaster] Conducting 0-3s Hook Battle and writing screenplay...")
             script_data = hook_master.craft_reel_screenplay(topic_payload)
-            script_data["scenePreset"] = selected_scene
-            script_data["environment"] = selected_scene
-            script_data["weather"] = weather_mood
-            script_data["weatherMode"] = weather_mood
-            script_data["episode_number"] = ep_num
-            script_data["episode_str"] = ep_str
-            if not script_data.get("endCard"):
-                script_data["endCard"] = {}
-            script_data["endCard"]["subtext"] = f"Follow for {next_ep_str}"
-
-            safe_title = "".join(c if c.isalnum() else "_" for c in script_data["title"].lower()).strip("_")[:30]
-            file_prefix = f"reel_{idx:02d}_{safe_title}"
-
-            # 3. SEOMaster Stage (SEO headline, pinned comment bait, clean caption & 1-page guide)
-            print("🔍 [SEOMaster] Generating SEO headline, pinned comment bait, and 3-reply Auto-DM config...")
-            seo_assets = seo_master.generate_seo_assets(
-                script_data=script_data,
-                batch_dir=batch_dir,
-                file_prefix=file_prefix,
-            )
+            script_data, safe_title, file_prefix, seo_assets = _prepare_screenplay_and_seo(script_data)
             caption_file = seo_assets["caption_path"]
             autodm_file = seo_assets["autodm_path"]
 
-            # Strip cardData for dad_clash so LLM-returned extra keys can never trip the gate
-            cast_val = script_data.get("cast")
-            is_dad = (
-                str(script_data.get("leftCharacterId") or "").lower() == "dad"
-                or "dad" in str(script_data.get("title", "")).lower()
-                or "dad" in str(script_data.get("format_type") or "").lower()
-                or (isinstance(cast_val, dict) and str(cast_val.get("left") or "").lower() == "dad")
-            )
-            if is_dad:
-                script_data["cardData"] = None
-                script_data["proof_steps"] = []
-                script_data["proofImagePath"] = None
-                script_data["logoPath"] = None
-
             # 4. HARD PRE-RENDER ASSERTION GATE: Validates screenplay, roles, and visual styling before rendering
             print("🛡️ [Pre-Render Gate] Validating screenplay integrity, voice roster, and zero-purple styling...")
-            assert_screenplay_pre_render_integrity(script_data, seo_assets)
+            try:
+                assert_screenplay_pre_render_integrity(script_data, seo_assets)
+            except AssertionError as e_gate:
+                print(f"⚠️ [Pre-Render Gate] LLM screenplay failed gate ({e_gate}); falling back to verified 14-turn broadcast fallback...")
+                fb_left = str(topic_payload.get("left_character") or script_data.get("leftCharacterId") or "junior_dev")
+                fb_right = str(topic_payload.get("right_character") or script_data.get("rightCharacterId") or "claude")
+                fb_kw = str(script_data.get("cta_keyword") or topic_payload.get("auto_dm_keyword") or "FREE")
+                fb_hook = str(script_data.get("winning_hook") or topic_payload.get("hook") or "").strip()
+                if not fb_hook:
+                    fb_hook = f"Wait... why am I paying for {topic_payload.get('replaces_paid_app') or 'this software'}?"
+                try:
+                    script_data = hook_master._fallback_screenplay(
+                        topic=topic_payload,
+                        hook=fb_hook,
+                        left_char=fb_left,
+                        right_char=fb_right,
+                        scene_preset=selected_scene,
+                        kw=fb_kw,
+                    )
+                    script_data, safe_title, file_prefix, seo_assets = _prepare_screenplay_and_seo(script_data)
+                    assert_screenplay_pre_render_integrity(script_data, seo_assets)
+                except AssertionError:
+                    # Retry with guaranteed clean Turn 0 hook in case LLM winning_hook tripped the gate
+                    clean_hook = f"Wait... why am I paying for {topic_payload.get('replaces_paid_app') or 'this software'}?"
+                    script_data = hook_master._fallback_screenplay(
+                        topic=topic_payload,
+                        hook=clean_hook,
+                        left_char=fb_left,
+                        right_char=fb_right,
+                        scene_preset=selected_scene,
+                        kw=fb_kw,
+                    )
+                    script_data, safe_title, file_prefix, seo_assets = _prepare_screenplay_and_seo(script_data)
+                    assert_screenplay_pre_render_integrity(script_data, seo_assets)
+                caption_file = seo_assets["caption_path"]
+                autodm_file = seo_assets["autodm_path"]
 
             # 5. AudioDirector Stage (Neural character voices & DSP mastering)
             print("🎙️ [AudioDirector] Synthesizing neural character voices & audio mastering...")

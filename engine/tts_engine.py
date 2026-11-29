@@ -63,22 +63,22 @@ VOICE_REFS_DIR = PROJECT_ROOT / ".cache" / "voice_refs"
 
 # Emotion to Chatterbox Exaggeration & CFG Weight mapping
 # Emotion exaggeration & cfg_weight profile for ChatterboxTTS
-# 0.75 normal/neutral/smug, 0.90 shocked/roast/angry/climax
+# 0.75 normal/neutral/smug, 0.82 capped shocked/roast/angry/climax; cfg_weight=0.42 prevents 0.2s prefix glitches
 EMOTION_EXAGGERATION_MAP: Dict[str, Dict[str, float]] = {
-    "neutral": {"exaggeration": 0.75, "cfg_weight": 0.30},
-    "calm": {"exaggeration": 0.75, "cfg_weight": 0.30},
-    "tired": {"exaggeration": 0.75, "cfg_weight": 0.30},
-    "sad": {"exaggeration": 0.75, "cfg_weight": 0.30},
-    "deadpan": {"exaggeration": 0.75, "cfg_weight": 0.30},
-    "smug": {"exaggeration": 0.75, "cfg_weight": 0.30},
-    "sarcastic": {"exaggeration": 0.90, "cfg_weight": 0.30},
-    "roast": {"exaggeration": 0.90, "cfg_weight": 0.30},
-    "shocked": {"exaggeration": 0.90, "cfg_weight": 0.30},
-    "shock": {"exaggeration": 0.90, "cfg_weight": 0.30},
-    "excited": {"exaggeration": 0.90, "cfg_weight": 0.30},
-    "angry": {"exaggeration": 0.90, "cfg_weight": 0.30},
-    "climax": {"exaggeration": 0.90, "cfg_weight": 0.30},
-    "screaming": {"exaggeration": 0.90, "cfg_weight": 0.30},
+    "neutral": {"exaggeration": 0.75, "cfg_weight": 0.42},
+    "calm": {"exaggeration": 0.75, "cfg_weight": 0.42},
+    "tired": {"exaggeration": 0.75, "cfg_weight": 0.42},
+    "sad": {"exaggeration": 0.75, "cfg_weight": 0.42},
+    "deadpan": {"exaggeration": 0.75, "cfg_weight": 0.42},
+    "smug": {"exaggeration": 0.75, "cfg_weight": 0.42},
+    "sarcastic": {"exaggeration": 0.82, "cfg_weight": 0.42},
+    "roast": {"exaggeration": 0.82, "cfg_weight": 0.42},
+    "shocked": {"exaggeration": 0.82, "cfg_weight": 0.42},
+    "shock": {"exaggeration": 0.82, "cfg_weight": 0.42},
+    "excited": {"exaggeration": 0.82, "cfg_weight": 0.42},
+    "angry": {"exaggeration": 0.82, "cfg_weight": 0.42},
+    "climax": {"exaggeration": 0.82, "cfg_weight": 0.42},
+    "screaming": {"exaggeration": 0.82, "cfg_weight": 0.42},
 }
 
 CHARACTER_VOICE_REF_SPECS = {
@@ -690,7 +690,7 @@ def _synthesize_chatterbox(
         audio_prompt_path = ref
 
     emo_cfg = EMOTION_EXAGGERATION_MAP.get(emotion.lower(), EMOTION_EXAGGERATION_MAP["neutral"])
-    exaggeration = emo_cfg["exaggeration"]
+    exaggeration = min(emo_cfg["exaggeration"], 0.82)
     cfg_weight = emo_cfg["cfg_weight"]
 
     gen_kwargs: Dict[str, Any] = {

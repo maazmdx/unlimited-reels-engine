@@ -29,6 +29,7 @@ import {
 import {
   DynamicProofCard,
   DynamicCardData,
+  cleanTitleTruncation,
 } from "./components/ui/DynamicProofCard";
 import {
   NotificationToast,
@@ -90,6 +91,8 @@ export interface MasterAutonomousReelProps {
   hookHeadline?: string;
   hookSubheadline?: string;
   hookTag?: string;
+  toolName?: string;
+  tool_name?: string;
   topicLogoPath?: string;
   logoPath?: string;
   proofImagePath?: string;
@@ -138,6 +141,8 @@ export const MasterAutonomousReel: React.FC<MasterAutonomousReelProps> = ({
   hookHeadline,
   hookSubheadline,
   hookTag,
+  toolName,
+  tool_name,
   forcedCameraShot,
   ctaKeyword,
   ctaText,
@@ -440,6 +445,18 @@ export const MasterAutonomousReel: React.FC<MasterAutonomousReelProps> = ({
     endCard?.question ||
     (cardData?.title ? `Would you try ${cardData.title}?` : "Would you switch to this setup?");
 
+  const resolvedToolName = String(
+    toolName ||
+      tool_name ||
+      (cardData as any)?.toolName ||
+      (cardData as any)?.tool_name ||
+      ""
+  ).trim();
+  const rawPillTitle = hookHeadline || (cardData as any)?.title || "VERIFIED PROOF";
+  const topPillHeadline = resolvedToolName
+    ? `${resolvedToolName} • 100% FREE`
+    : cleanTitleTruncation(rawPillTitle, 28);
+
   return (
     <div
       style={{
@@ -652,7 +669,7 @@ export const MasterAutonomousReel: React.FC<MasterAutonomousReelProps> = ({
                   lineHeight: 1.2,
                 }}
               >
-                {hookHeadline || (cardData as any)?.title || "VERIFIED PROOF"}
+                {topPillHeadline}
               </span>
             </div>
           </div>

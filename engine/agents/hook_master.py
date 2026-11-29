@@ -550,13 +550,47 @@ class HookMasterAgent:
             or "dad" in str(title or "").lower()
         )
 
+        replaces_paid = str(topic.get("replaces_paid_app") or "").strip()
+        specific_pain_point = str(topic.get("specific_pain_point") or "").strip()
+        if not is_dad_topic and (not replaces_paid or not specific_pain_point):
+            t_name = str(topic.get("tool_name") or topic.get("toolName") or (str(title).split()[0] if title else "OpenTool")).strip()
+            inf_paid, inf_pain, _ = self._describe_tool_for_dialogue(
+                topic, t_name, str(title or ""), f"{category} {title}".lower(), topic.get("real_steps") or []
+            )
+            if not replaces_paid:
+                replaces_paid = inf_paid
+            if not specific_pain_point:
+                specific_pain_point = inf_pain
+
         dad_hook_rule = (
             "\nDAD CLASH 1ST-PERSON POV LOCK (CRITICAL):\n"
             "- Turn 0 is spoken BY Dad himself. Write ALL 3 hooks in Dad's 1st-person voice ('Beta, this Gold WhatsApp link gave me free themes!', 'I covered the TV with a towel!').\n"
             "- STRICTLY FORBIDDEN: Never start with 'Dad', 'Dad's', or 'My dad' in 3rd person.\n"
             if is_dad_topic
-            else ""
+            else (
+                "\nCONFUSED HUMAN TURN 0 POV LOCK (CRITICAL):\n"
+                f"- Turn 0 is spoken STRICTLY from the confused human's POV complaining about '{replaces_paid}' and/or '{specific_pain_point}'.\n"
+                "- STRICTLY FORBIDDEN ON TURN 0: Never claim 'I got it free', 'I found it free', or reveal the free alternative on Turn 0 (the AI reveals the free tool on Turn 1).\n"
+                f"- PRICE CONSISTENCY LOCK: Never invent a different dollar amount than '{replaces_paid}'. Use that exact app/price or complain about the frustration without a mismatched dollar number.\n"
+            )
         )
+
+        if is_dad_topic:
+            angles_block = (
+                "You must write and score 3 distinct hooks:\n"
+                "1. 'curiosity_gap': Dad bragging or panicking about a forwarded WhatsApp tech myth.\n"
+                "2. 'contrarian_callout': Dad insisting his bizarre household fix actually works.\n"
+                "3. 'relatable_shock': Dad reacting to a sudden phone/router/TV mishap."
+            )
+            example_hook = "Beta, this Gold WhatsApp link gave me free themes!"
+        else:
+            angles_block = (
+                "You must write and score 3 distinct hooks (ALL from the confused human's POV):\n"
+                f"1. 'curiosity_gap': Human shocked by getting billed for {replaces_paid}.\n"
+                f"2. 'contrarian_callout': Human frustrated by {replaces_paid} paywalls or crashes.\n"
+                f"3. 'relatable_shock': Human panicking over {specific_pain_point or replaces_paid}."
+            )
+            example_hook = f"Wait... {replaces_paid} just charged my card again?!"
 
         system_instruction = (
             "You are HookMaster: The World's Foremost 0-3s Short-Form Video Retention Scientist.\n"
@@ -566,24 +600,27 @@ class HookMasterAgent:
             "- Write in short, punchy, everyday spoken English that anyone on Instagram understands instantly.\n\n"
             "STORY-FIRST DRAMATIC PATTERN-INTERRUPT HOOK (ZERO GENERIC / AD OPENERS):\n"
             "- STRICTLY BANNED OPENERS: 'Bro your slow workflow...', 'Humans love doing...', 'Humans love...', 'Wait there is no way...', 'There is no way...', 'Look at this tool right now...', 'Stop doing X by hand...', 'Why is nobody talking about...', 'Check this tool out'.\n"
-            "- MANDATORY: Start with a concrete 0-3s pattern-interrupt contrast or shock (e.g. 'Still paying twenty dollars a month to edit PDFs?', 'Beta, this Gold WhatsApp link gave me free themes!', 'My laptop literally froze opening a two-megabyte file.').\n"
+            f"- MANDATORY: Start with a concrete 0-3s pattern-interrupt contrast or shock (e.g. '{example_hook}').\n"
             "- MAXIMUM 10 WORDS. Zero exceptions.\n"
             "- ZERO FILLER: Never start with 'Hey guys', 'Did you know', 'So today'."
             f"{dad_hook_rule}\n\n"
-            "You must write and score 3 distinct hooks:\n"
-            "1. 'curiosity_gap': Mid-conversation human shock uncovering a ridiculous zero-dollar trick.\n"
-            "2. 'contrarian_callout': Human complaining about an expensive tool, slow laptop, or wasted bill.\n"
-            "3. 'relatable_shock': Comedic panic about dying laptops, broken apps, or angry bosses."
+            f"{angles_block}"
+        )
+
+        paid_context_lines = (
+            ""
+            if is_dad_topic
+            else f"Replaces Paid App (EXACT competitor & price): {replaces_paid}\nSpecific Pain Point: {specific_pain_point}\n"
         )
 
         prompt = f"""
 Topic: {title}
 Category: {category}
-Core Conflict: {conflict}
+{paid_context_lines}Core Conflict: {conflict}
 Auto-DM Keyword: {kw}
 
 TASK:
-Write 3 competing opening hooks (each <= 10 words, simple spoken English only, {"1st-person Dad voice speaking Turn 0 ('Beta, ...' or 'I ...', NEVER 'Dad...')" if is_dad_topic else "story-first human shock mid-conversation"}).
+Write 3 competing opening hooks (each <= 10 words, simple spoken English only, {"1st-person Dad voice speaking Turn 0 ('Beta, ...' or 'I ...', NEVER 'Dad...')" if is_dad_topic else f"confused human's POV complaining about {replaces_paid} / {specific_pain_point} — NEVER say 'I got it free' and NEVER contradict {replaces_paid}'s price"}).
 Score each hook from 0 to 100 on thumb-stopping power, and explain why one won.
 
 JSON Schema:
@@ -614,6 +651,27 @@ JSON Schema:
 }}
 """
 
+        expected_prices = set(re.findall(r"\$\s*(\d+(?:\.\d+)?)", replaces_paid)) if not is_dad_topic else set()
+        banned_prefixes = [
+            "bro your slow workflow", "humans love doing", "humans love",
+            "wait there is no way", "there is no way", "look at this tool",
+            "stop doing", "why is nobody talking", "check this tool out"
+        ]
+
+        def _guard_human_hook(candidate: str) -> str:
+            h_low = candidate.lower()
+            bad_prefix = any(h_low.startswith(bp) for bp in banned_prefixes) or len(candidate.split()) < 3
+            claims_free = bool(re.search(
+                r"\b(got\s+(?:it|this)\s+(?:for\s+)?free|i\s+got\s+.*?\bfree\b|found\s+(?:it|this)\s+(?:for\s+)?free|using\s+it\s+(?:for\s+)?free)\b",
+                h_low,
+            ))
+            found_prices = set(re.findall(r"\$\s*(\d+(?:\.\d+)?)", candidate))
+            found_prices.update(re.findall(r"\b(\d+(?:\.\d+)?)\s+(?:dollars?|bucks?)\b", h_low))
+            price_mismatch = bool(expected_prices and found_prices and any(p not in expected_prices and float(p) > 0 for p in found_prices))
+            if bad_prefix or claims_free or price_mismatch:
+                return f"Wait... {replaces_paid} just charged my card again?!" if replaces_paid else "Wait... why am I paying monthly fees for this?"
+            return candidate
+
         raw_json = self._call_llm(prompt, system_instruction)
         if raw_json:
             try:
@@ -625,27 +683,19 @@ JSON Schema:
                 if "winning_hook" in parsed:
                     # Sanitize winning hook to simple spoken English
                     win_h = sanitize_simple_spoken_english(parsed["winning_hook"])
-                    # Guard against generic openers
-                    banned_prefixes = [
-                        "bro your slow workflow", "humans love doing", "humans love",
-                        "wait there is no way", "there is no way", "look at this tool",
-                        "stop doing", "why is nobody talking", "check this tool out"
-                    ]
-                    if any(win_h.lower().startswith(bp) for bp in banned_prefixes) or len(win_h.split()) < 3:
-                        if "pdf" in (str(category) + " " + str(title)).lower():
-                            win_h = "Still paying twenty dollars a month to edit PDFs?"
-                        elif is_dad_topic:
+                    if is_dad_topic:
+                        if any(win_h.lower().startswith(bp) for bp in banned_prefixes) or len(win_h.split()) < 3 or _DAD_THIRD_PERSON_RE.search(win_h):
                             win_h = _dad_topic_opener(title or "", category)
-                        else:
-                            win_h = f"Wait... why am I paying monthly fees for this?"
-                    if is_dad_topic and _DAD_THIRD_PERSON_RE.search(win_h):
-                        win_h = _dad_topic_opener(title or "", category)
+                    else:
+                        win_h = _guard_human_hook(win_h)
                     parsed["winning_hook"] = win_h
                     for h in parsed.get("hooks", []):
                         if "hook" in h:
                             cleaned_h = sanitize_simple_spoken_english(h["hook"])
                             if is_dad_topic and _DAD_THIRD_PERSON_RE.search(cleaned_h):
                                 cleaned_h = _dad_topic_opener(title or "", category)
+                            elif not is_dad_topic:
+                                cleaned_h = _guard_human_hook(cleaned_h)
                             h["hook"] = cleaned_h
                     return parsed
             except Exception as e:
@@ -658,30 +708,11 @@ JSON Schema:
             fallback_h1 = _dad_topic_opener(title or "", category)
             fallback_h2 = "Beta, stop touching my phone settings, I know what I am doing!"
             fallback_h3 = "Why is my device acting weird after I followed that WhatsApp video?"
-        elif "pdf" in cat_lower:
-            fallback_h1 = "Still paying twenty dollars a month to edit PDFs?"
-            fallback_h2 = "Wait... Adobe charged me twenty bucks just to sign this?"
-            fallback_h3 = "Why am I paying twenty dollars to merge two files?"
-        elif "game" in cat_lower or "retro" in cat_lower or "emulator" in cat_lower:
-            fallback_h1 = "Bro... my laptop literally starts smoking when I open Steam."
-            fallback_h2 = "Wait... my fan sounds like a dying jet engine right now."
-            fallback_h3 = "Bro... I am not downloading eighty gigabytes just to play."
-        elif "repo" in cat_lower or "github" in cat_lower or "open-source" in cat_lower:
-            fallback_h1 = "Bro... my credit card just got charged twenty dollars again."
-            fallback_h2 = "Wait... why am I paying twenty bucks a month for this?"
-            fallback_h3 = "Claude... I am officially broke from all these software tools."
-        elif "ai" in cat_lower or "llm" in cat_lower or "model" in cat_lower:
-            fallback_h1 = "Bro... I spent three hours on this and it looks awful."
-            fallback_h2 = "Wait... my bank just charged me twenty dollars for an AI tool."
-            fallback_h3 = "Claude... I think I just got scammed by another subscription."
-        elif "money" in cat_lower or "business" in cat_lower or "earn" in cat_lower or "margin" in cat_lower:
-            fallback_h1 = "Wait... why did my bank balance drop fifty bucks this morning?"
-            fallback_h2 = "Bro... this free app made twenty billion dollars off us."
-            fallback_h3 = "Claude... tell me why everyone is going broke on subscriptions."
         else:
-            fallback_h1 = "Bro... my laptop literally froze trying to do this."
-            fallback_h2 = "Claude... tell me I didn't just waste fifty dollars on this."
-            fallback_h3 = "Bro... I spent all morning doing this by hand like an idiot."
+            rep_short = replaces_paid or "this paid app"
+            fallback_h1 = f"Wait... {rep_short} just charged my card again?!"
+            fallback_h2 = f"Why am I still paying {rep_short} for this?!"
+            fallback_h3 = f"Bro... I am done fighting {rep_short} paywalls today."
 
         return {
             "hooks": [
@@ -691,7 +722,7 @@ JSON Schema:
             ],
             "winning_index": 0,
             "winning_hook": fallback_h1,
-            "selection_rationale": "Direct curiosity and tangible utility in under 9 simple words.",
+            "selection_rationale": "Direct human POV complaint matching exact paid competitor and price.",
         }
 
     # =========================================================================
