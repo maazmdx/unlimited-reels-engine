@@ -532,6 +532,13 @@ class SEOMasterAgent:
                 f"Follow @canidoai for daily zero-dollar tools, retro hacks & tech truth!\n\n"
                 f"{hashtags_str}"
             )
+            caption_only_text = (
+                f"{line1_hook}\n\n"
+                f"{subheadline}\n\n"
+                f"{cta_line}"
+                f"Follow @canidoai for daily zero-dollar tools, retro hacks & tech truth!\n\n"
+                f"{hashtags_str}"
+            )
         else:
             caption_text = (
                 f"{line1_hook}\n\n"
@@ -543,8 +550,19 @@ class SEOMasterAgent:
                 f"Follow @canidoai for daily zero-dollar tools, retro hacks & tech truth!\n\n"
                 f"{hashtags_str}"
             )
+            caption_only_text = (
+                f"{line1_hook}\n\n"
+                f"{subheadline}\n\n"
+                f"3-Step Breakdown:\n"
+                f"{bullets_text}\n\n"
+                f"{cta_line}"
+                f"Follow @canidoai for daily zero-dollar tools, retro hacks & tech truth!\n\n"
+                f"{hashtags_str}"
+            )
         caption_text = re.sub(r"\b(2023|2024|2025)\b", current_year, caption_text)
         caption_text = sanitize_simple_spoken_english(caption_text)
+        caption_only_text = re.sub(r"\b(2023|2024|2025)\b", current_year, caption_only_text)
+        caption_only_text = sanitize_simple_spoken_english(caption_only_text)
 
         # 8. Resolve real official tool/repo URL (Canonical resolution order: github_repo -> official_url -> brand_domain)
         github_repo = str(script_data.get("github_repo") or "").strip().lstrip("/")
@@ -575,6 +593,7 @@ class SEOMasterAgent:
 
         guide_path = None
         guide_file_name = None
+        dm_kit_text = ""
 
         if has_res and kw:
             guide_file_name = f"{file_prefix}_resource_guide.html" if file_prefix else "resource_guide.html"
@@ -605,6 +624,13 @@ class SEOMasterAgent:
                 f"Enjoy exploring, and drop any questions below!"
             )
             dm_msg = sanitize_simple_spoken_english(dm_msg)
+
+            dm_copy_body = sanitize_simple_spoken_english(
+                f"Hey! Here is the 100% free direct link for {title}:\n\n"
+                f"{official_url}\n\n"
+                f"Enjoy exploring, and drop any questions below!"
+            )
+            dm_kit_text = f"Keyword: {kw}\nURL: {official_url}\n\n{dm_copy_body}"
 
             autodm_payload = {
                 "mode": "resource_guide",
@@ -638,6 +664,9 @@ class SEOMasterAgent:
 
         # Optionally persist files
         caption_path = None
+        caption_only_path = None
+        pinned_comment_path = None
+        dm_kit_path = None
         autodm_path = None
         if batch_dir and file_prefix:
             b_dir = Path(batch_dir)
@@ -648,6 +677,22 @@ class SEOMasterAgent:
                 f.write(caption_text)
             caption_path = str(caption_file)
 
+            caption_only_file = b_dir / f"{file_prefix}_caption_only.txt"
+            with open(caption_only_file, "w", encoding="utf-8") as f:
+                f.write(caption_only_text)
+            caption_only_path = str(caption_only_file)
+
+            pinned_file = b_dir / f"{file_prefix}_pinned_comment.txt"
+            with open(pinned_file, "w", encoding="utf-8") as f:
+                f.write(pinned_comment)
+            pinned_comment_path = str(pinned_file)
+
+            if dm_kit_text and not is_dad_clash:
+                dm_kit_file = b_dir / f"{file_prefix}_dm_kit.txt"
+                with open(dm_kit_file, "w", encoding="utf-8") as f:
+                    f.write(dm_kit_text)
+                dm_kit_path = str(dm_kit_file)
+
             autodm_file = b_dir / f"{file_prefix}_autodm.json"
             with open(autodm_file, "w", encoding="utf-8") as f:
                 json.dump(autodm_payload, f, indent=2, ensure_ascii=False)
@@ -656,10 +701,15 @@ class SEOMasterAgent:
         return {
             "seo_headline": seo_headline,
             "caption_text": caption_text,
+            "caption_only_text": caption_only_text,
             "pinned_comment": pinned_comment,
+            "dm_kit_text": dm_kit_text,
             "tiered_hashtags": tiered_hashtags,
             "autodm_payload": autodm_payload,
             "caption_path": caption_path,
+            "caption_only_path": caption_only_path,
+            "pinned_comment_path": pinned_comment_path,
+            "dm_kit_path": dm_kit_path,
             "autodm_path": autodm_path,
             "guide_path": guide_path,
         }

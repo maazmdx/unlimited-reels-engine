@@ -6,6 +6,7 @@ environment props, character rosters, and executes headless MP4 rendering.
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -432,6 +433,7 @@ class SceneDirectorAgent:
                 timeout=90
             )
             if res.returncode == 0 and cover_still_path.exists():
+                self._polish_instagram_cover(cover_still_path, script_data)
                 print(f"✅ [Agent 4] Cover still exported successfully ({cover_still_path.stat().st_size / 1024:.1f} KB)")
             else:
                 print(f"⚠️ [Agent 4] Cover still export notice (exit {res.returncode}): {res.stderr[:200]}")
@@ -439,6 +441,92 @@ class SceneDirectorAgent:
             print(f"⚠️ [Agent 4] Cover still export notice (non-fatal): {e_still}")
 
         return str(final_output)
+
+    def _polish_instagram_cover(self, cover_path: Path, script_data: Dict[str, Any]) -> None:
+        """
+        Post-processes the 1080x1920 Frame 15 still into a clean 4:5 grid-safe Instagram cover:
+        - Dark top/bottom gradient vignette outside the 1080x1350 center safe zone (y=285..1635 kept clear)
+        - High-contrast 2-line title + warm amber (#F59E0B) pill inside upper-center safe zone
+        - Subtle @canidoai watermark at bottom-safe (inside y<=1635). Zero purple.
+        """
+        try:
+            from PIL import Image, ImageDraw, ImageFont
+        except ImportError:
+            return
+
+        img = Image.open(cover_path).convert("RGBA")
+        w, h = img.size  # Expected 1080x1920
+        safe_top = max(0, (h - 1350) // 2)       # 285
+        safe_bottom = min(h, safe_top + 1350)    # 1635
+
+        # 1. Top & bottom vignette strictly outside center 1080x1350 safe zone
+        overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        ov_draw = ImageDraw.Draw(overlay)
+        for y in range(safe_top):
+            alpha = int(175 * (1.0 - y / max(1, safe_top)))
+            ov_draw.line([(0, y), (w, y)], fill=(7, 11, 20, alpha))
+        for y in range(safe_bottom, h):
+            alpha = int(185 * ((y - safe_bottom) / max(1, h - safe_bottom)))
+            ov_draw.line([(0, y), (w, y)], fill=(7, 11, 20, alpha))
+        img = Image.alpha_composite(img, overlay)
+        draw = ImageDraw.Draw(img)
+
+        def _load_font(size: int):
+            for fp in (
+                "/usr/share/fonts/truetype/roboto/unhinted/RobotoTTF/Roboto-Black.ttf",
+                "/usr/share/fonts/truetype/roboto/unhinted/RobotoTTF/Roboto-Bold.ttf",
+                "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+                "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+            ):
+                if os.path.exists(fp):
+                    return ImageFont.truetype(fp, size)
+            return ImageFont.load_default()
+
+        title = str(script_data.get("title") or "FREE TECH").strip()
+        left_char = str(script_data.get("leftCharacterId") or "").lower()
+        is_dad = left_char == "dad" or "dad" in str(script_data.get("format_type") or "").lower() or "dad" in title.lower()
+        tool_name = str(script_data.get("tool_name") or script_data.get("toolName") or "").strip()
+        replaces_paid = str(script_data.get("replaces_paid_app") or "").strip()
+
+        if is_dad:
+            pill_text = "DAD VS AI"
+            words = title.upper().split()
+            line2 = " ".join(words[:4])[:24] if words else "TECH CLASH"
+        else:
+            price_match = re.search(r"\$\s*\d+(?:/(?:mo|yr|year|month))?", replaces_paid, re.IGNORECASE)
+            pill_text = f"STOP PAYING {price_match.group(0).replace(' ', '').upper()}" if price_match else "STOP PAYING FOR APPS"
+            short_tool = (tool_name or (title.split(":")[0] if ":" in title else title.split()[0])).upper()[:18]
+            line2 = f"{short_tool} • FREE"
+
+        pill_font = _load_font(34)
+        title_font = _load_font(58)
+        wm_font = _load_font(26)
+
+        # 2. Upper-center safe zone (y = safe_top + 36): warm amber (#F59E0B) pill + bold Line 2
+        pb = draw.textbbox((0, 0), pill_text, font=pill_font)
+        pw, ph = pb[2] - pb[0], pb[3] - pb[1]
+        pad_x, pad_y = 28, 14
+        pill_x1 = (w - (pw + pad_x * 2)) // 2
+        pill_y1 = safe_top + 36
+        pill_x2 = pill_x1 + pw + pad_x * 2
+        pill_y2 = pill_y1 + ph + pad_y * 2
+        draw.rounded_rectangle([pill_x1, pill_y1, pill_x2, pill_y2], radius=999, fill=(245, 158, 11, 245))
+        draw.text((pill_x1 + pad_x, pill_y1 + pad_y - pb[1]), pill_text, font=pill_font, fill=(10, 10, 12, 255))
+
+        tb = draw.textbbox((0, 0), line2, font=title_font)
+        tw = tb[2] - tb[0]
+        tx = (w - tw) // 2
+        ty = pill_y2 + 18
+        draw.text((tx, ty), line2, font=title_font, fill=(255, 255, 255, 255), stroke_width=4, stroke_fill=(7, 11, 20, 235))
+
+        # 3. Bottom-safe watermark inside 4:5 safe zone (y = safe_bottom - 60)
+        wm_text = "@canidoai"
+        wb = draw.textbbox((0, 0), wm_text, font=wm_font)
+        wx = (w - (wb[2] - wb[0])) // 2
+        wy = safe_bottom - 56
+        draw.text((wx, wy), wm_text, font=wm_font, fill=(255, 255, 255, 200), stroke_width=2, stroke_fill=(7, 11, 20, 200))
+
+        img.convert("RGB").save(cover_path, format="PNG")
 
     def _stream_remotion_render(self, cmd: list) -> tuple[int, str]:
         """

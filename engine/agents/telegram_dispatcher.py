@@ -37,8 +37,22 @@ class TelegramDispatcherAgent:
     def is_configured(self) -> bool:
         return bool(self.bot_token and self.chat_id)
 
-    def dispatch_batch(self, batch_dir: Union[str, Path]) -> Dict[str, Any]:
-        """Dispatches all reels and associated metadata in batch_dir to Telegram."""
+    def _post_message(self, base_url: str, text: str) -> bool:
+        """Sends a clean plain-text message chunked to Telegram's 4000-char limit."""
+        clean = (text or "").strip()
+        if not clean:
+            return False
+        msg_url = f"{base_url}/sendMessage"
+        ok = True
+        for chunk in [clean[i:i + 4000] for i in range(0, len(clean), 4000)]:
+            r_msg = requests.post(msg_url, data={"chat_id": self.chat_id, "text": chunk}, timeout=30)
+            if r_msg.status_code != 200:
+                print(f"   ⚠️ sendMessage HTTP {r_msg.status_code}: {r_msg.text[:200]}")
+                ok = False
+        return ok
+
+    def dispatch_batch(self, batch_dir: Union[str, Path], include_srt: bool = False) -> Dict[str, Any]:
+        """Dispatches an exact 5-item Instagram upload bundle per reel in batch_dir to Telegram."""
         if not self.is_configured():
             print("ℹ️ [Telegram] TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID not configured; skipping Telegram delivery.")
             return {"status": "SKIPPED_NO_SECRETS", "delivered": 0, "total": 0}
@@ -63,7 +77,6 @@ class TelegramDispatcherAgent:
             slug = mp4_file.stem
             print(f"\n🚀 [Telegram] Delivering Reel {idx}/{total_count}: {mp4_file.name}...")
 
-            # 1. Load Auto-DM metadata if present
             autodm_path = batch_path / f"{slug}_autodm.json"
             autodm_data: Dict[str, Any] = {}
             if autodm_path.exists():
@@ -74,29 +87,32 @@ class TelegramDispatcherAgent:
                     print(f"   ⚠️ Notice reading {autodm_path.name}: {e_ad}")
 
             title = autodm_data.get("resource_topic") or slug.replace("_", " ").title()
-            keyword = autodm_data.get("keyword") or ""
-            official_url = autodm_data.get("official_url") or ""
-
-            # Video caption trimmed <= 1024 chars
-            caption_lines = [f"🎬 {title}"]
-            if keyword:
-                caption_lines.append(f"💬 Auto-DM Keyword: {keyword}")
-            if official_url:
-                caption_lines.append(f"🔗 Tool Link: {official_url}")
-            video_caption = "\n".join(caption_lines)[:1024]
-
-            # 2. Send Video (POST sendVideo with thumbnail and streaming)
+            keyword = str(autodm_data.get("keyword") or "").strip()
+            official_url = str(autodm_data.get("official_url") or "").strip()
             cover_path = batch_path / f"{slug}_cover.png"
+
+            # 1. Cover Photo (sendPhoto)
+            if cover_path.exists():
+                try:
+                    with open(cover_path, "rb") as pf:
+                        r_photo = requests.post(
+                            f"{base_url}/sendPhoto",
+                            data={"chat_id": self.chat_id, "caption": f"Reel {idx}/{total_count} Cover — {title}"[:1024]},
+                            files={"photo": (cover_path.name, pf, "image/png")},
+                            timeout=60,
+                        )
+                    if r_photo.status_code == 200:
+                        print(f"   ✅ [1/5] Cover photo delivered ({cover_path.name})")
+                    else:
+                        print(f"   ⚠️ sendPhoto HTTP {r_photo.status_code}: {r_photo.text[:200]}")
+                except Exception as e_photo:
+                    print(f"   ⚠️ sendPhoto error for {cover_path.name}: {e_photo}")
+
+            # 2. Video (sendVideo)
             video_sent = False
-            video_url = f"{base_url}/sendVideo"
             v_file = None
             c_file = None
             try:
-                data = {
-                    "chat_id": self.chat_id,
-                    "caption": video_caption,
-                    "supports_streaming": True,
-                }
                 files = {}
                 v_file = open(mp4_file, "rb")
                 files["video"] = (mp4_file.name, v_file, "video/mp4")
@@ -104,9 +120,18 @@ class TelegramDispatcherAgent:
                     c_file = open(cover_path, "rb")
                     files["thumbnail"] = (cover_path.name, c_file, "image/png")
 
-                resp = requests.post(video_url, data=data, files=files, timeout=300)
+                resp = requests.post(
+                    f"{base_url}/sendVideo",
+                    data={
+                        "chat_id": self.chat_id,
+                        "caption": f"Reel {idx}/{total_count} Video — {title}"[:1024],
+                        "supports_streaming": True,
+                    },
+                    files=files,
+                    timeout=300,
+                )
                 if resp.status_code == 200:
-                    print(f"   ✅ Video delivered ({mp4_file.name})")
+                    print(f"   ✅ [2/5] Video delivered ({mp4_file.name})")
                     video_sent = True
                 else:
                     print(f"   ⚠️ sendVideo HTTP {resp.status_code}: {resp.text[:200]}")
@@ -118,66 +143,75 @@ class TelegramDispatcherAgent:
                 if c_file:
                     c_file.close()
 
-            # 3. Send Instagram Caption + Auto-DM template (POST sendMessage)
+            # 3. Caption Only (1-tap copy, zero headers/dividers)
             try:
-                caption_file = batch_path / f"{slug}_caption.txt"
-                full_caption = ""
-                if caption_file.exists():
-                    with open(caption_file, "r", encoding="utf-8") as cf:
-                        full_caption = cf.read().strip()
+                caption_only_file = batch_path / f"{slug}_caption_only.txt"
+                caption_fallback_file = batch_path / f"{slug}_caption.txt"
+                caption_only = ""
+                if caption_only_file.exists():
+                    caption_only = caption_only_file.read_text(encoding="utf-8").strip()
+                elif caption_fallback_file.exists():
+                    lines = [ln for ln in caption_fallback_file.read_text(encoding="utf-8").splitlines() if not ln.startswith("📌 PINNED DEBATE:")]
+                    caption_only = "\n".join(lines).strip()
+                if caption_only and self._post_message(base_url, caption_only):
+                    print("   ✅ [3/5] Caption-only text delivered.")
+            except Exception as e_cap:
+                print(f"   ⚠️ Caption delivery notice: {e_cap}")
 
-                dm_template = autodm_data.get("dm_message_template", "")
-                if "[DRIVE_GUIDE_LINK]" in dm_template:
-                    if official_url:
-                        dm_template = dm_template.replace("[DRIVE_GUIDE_LINK]", official_url)
+            # 4. Pinned Comment Only (1-tap copy)
+            try:
+                pinned_file = batch_path / f"{slug}_pinned_comment.txt"
+                pinned_text = pinned_file.read_text(encoding="utf-8").strip() if pinned_file.exists() else str(autodm_data.get("pinned_comment_bait") or "").strip()
+                if pinned_text and self._post_message(base_url, pinned_text):
+                    print("   ✅ [4/5] Pinned comment text delivered.")
+            except Exception as e_pin:
+                print(f"   ⚠️ Pinned comment delivery notice: {e_pin}")
+
+            # 5. DM Resource Guide (for tool reels) OR 3 witty comment-reply ideas (dad_clash / NO-DM reels)
+            guide_path = batch_path / f"{slug}_resource_guide.html"
+            is_tool_dm = bool(autodm_data.get("has_resource_link", False) and keyword and keyword.upper() not in {"NONE", "NO-DM", "NODM"})
+            if is_tool_dm and guide_path.exists():
+                try:
+                    dm_kit_file = batch_path / f"{slug}_dm_kit.txt"
+                    if dm_kit_file.exists():
+                        doc_caption = dm_kit_file.read_text(encoding="utf-8").strip()
                     else:
-                        dm_template = dm_template.replace("📖 Complete 1-Page Setup Guide: [DRIVE_GUIDE_LINK]\n\n", "")
-                        dm_template = dm_template.replace("[DRIVE_GUIDE_LINK]", "").strip()
+                        dm_body = str(autodm_data.get("dm_message_template") or "").replace("📖 Complete 1-Page Setup Guide: [DRIVE_GUIDE_LINK]\n\n", "").replace("[DRIVE_GUIDE_LINK]", "").strip()
+                        doc_caption = f"Keyword: {keyword}\nURL: {official_url}\n\n{dm_body}".strip()
+                    with open(guide_path, "rb") as df:
+                        r_doc = requests.post(
+                            f"{base_url}/sendDocument",
+                            data={"chat_id": self.chat_id, "caption": doc_caption[:1024]},
+                            files={"document": (guide_path.name, df)},
+                            timeout=60,
+                        )
+                    if r_doc.status_code == 200:
+                        print(f"   ✅ [5/5] Resource guide + DM kit delivered ({guide_path.name})")
+                    else:
+                        print(f"   ⚠️ sendDocument HTTP {r_doc.status_code}: {r_doc.text[:200]}")
+                except Exception as e_doc:
+                    print(f"   ⚠️ Resource guide delivery notice: {e_doc}")
+            else:
+                replies = autodm_data.get("public_comment_replies") or []
+                if replies:
+                    replies_text = "\n".join(str(r).strip() for r in replies[:3] if str(r).strip())
+                    if self._post_message(base_url, replies_text):
+                        print("   ✅ [5/5] 3 comment-reply ideas delivered (no-DM reel).")
 
-                text_blocks = []
-                if full_caption:
-                    text_blocks.append(f"📝 INSTAGRAM CAPTION:\n\n{full_caption}")
-                if dm_template:
-                    text_blocks.append(f"🤖 AUTO-DM TEMPLATE:\n\n{dm_template}")
-                if autodm_data.get("public_comment_replies"):
-                    replies_str = "\n".join(f"• {r}" for r in autodm_data["public_comment_replies"])
-                    text_blocks.append(f"💬 COMMENT REPLIES:\n{replies_str}")
-
-                if text_blocks:
-                    msg_text = "\n\n" + ("=" * 35) + "\n\n"
-                    full_text = msg_text.join(text_blocks)
-                    msg_url = f"{base_url}/sendMessage"
-                    for chunk in [full_text[i:i + 4000] for i in range(0, len(full_text), 4000)]:
-                        r_msg = requests.post(msg_url, data={"chat_id": self.chat_id, "text": chunk}, timeout=30)
-                        if r_msg.status_code == 200:
-                            print("   ✅ Caption & Auto-DM text delivered.")
-                        else:
-                            print(f"   ⚠️ sendMessage HTTP {r_msg.status_code}: {r_msg.text[:200]}")
-            except Exception as e_txt:
-                print(f"   ⚠️ Text delivery notice: {e_txt}")
-
-            # 4. Send Subtitles (.srt) and Resource Guide (.html) via sendDocument
-            for doc_name, doc_label in [
-                (f"{slug}.srt", "Subtitles"),
-                (f"{slug}_resource_guide.html", "Resource Guide")
-            ]:
-                doc_path = batch_path / doc_name
-                if doc_path.exists():
+            # Optional raw .srt only when explicitly requested
+            if include_srt:
+                srt_path = batch_path / f"{slug}.srt"
+                if srt_path.exists():
                     try:
-                        doc_url = f"{base_url}/sendDocument"
-                        with open(doc_path, "rb") as df:
-                            r_doc = requests.post(
-                                doc_url,
-                                data={"chat_id": self.chat_id, "caption": f"📎 {doc_label}: {doc_name}"},
-                                files={"document": (doc_path.name, df)},
-                                timeout=60
+                        with open(srt_path, "rb") as sf:
+                            requests.post(
+                                f"{base_url}/sendDocument",
+                                data={"chat_id": self.chat_id, "caption": f"Subtitles: {srt_path.name}"},
+                                files={"document": (srt_path.name, sf)},
+                                timeout=60,
                             )
-                        if r_doc.status_code == 200:
-                            print(f"   ✅ Document delivered: {doc_name}")
-                        else:
-                            print(f"   ⚠️ sendDocument HTTP {r_doc.status_code} for {doc_name}: {r_doc.text[:200]}")
-                    except Exception as e_doc:
-                        print(f"   ⚠️ Document delivery notice ({doc_name}): {e_doc}")
+                    except Exception as e_srt:
+                        print(f"   ⚠️ SRT delivery notice: {e_srt}")
 
             if video_sent:
                 delivered_count += 1
